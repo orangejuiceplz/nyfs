@@ -1,4 +1,5 @@
 #include "nyfs/util/trash.h"
+#include "nyfs_trash.h"
 
 #include <chrono>
 #include <format>
@@ -7,7 +8,7 @@
 namespace nyfs {
 
 bool Trash::is_trash_path(const std::string& path) {
-    return path == "/.Trash" || path.starts_with("/.Trash/");
+    return nyfs_is_trash_path(path.c_str());
 }
 
 std::string Trash::trash_entry_name(const std::string&, const std::string& basename) {

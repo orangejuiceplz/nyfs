@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# Kbuild — NyFS kernel module build configuration
+#
+# Invoked by the kernel build system (kbuild) when building out-of-tree.
+# Usage: make -C /lib/modules/$(uname -r)/build M=$(pwd)/kmod modules
+#
+
+obj-m += nyfs.o
+
+nyfs-objs := \
+	main.o \
+	super.o \
+	inode.o \
+	file.o \
+	dir.o \
+	dentry.o \
+	xattr.o \
+	trash.o \
+	status.o \
+	gdrive.o
+
+ccflags-y := -I$(src)/../shared

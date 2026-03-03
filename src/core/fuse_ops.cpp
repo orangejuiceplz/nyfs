@@ -5,6 +5,9 @@
 #include "nyfs/backend/memory_backend.h"
 #include "nyfs/util/trash.h"
 
+#include "nyfs_constants.h"
+#include "nyfs_trash.h"
+
 #include <spdlog/spdlog.h>
 
 #include <cerrno>
@@ -16,7 +19,7 @@
 #include <sys/statvfs.h>
 #include <unistd.h>
 
-static constexpr std::string_view STATUS_PATH = "/.nyfs_status";
+static constexpr std::string_view STATUS_PATH = "/" NYFS_STATUS_FILE;
 
 static bool is_virtual(const char* path) {
     return path == STATUS_PATH;

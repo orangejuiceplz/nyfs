@@ -9,6 +9,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 option(NYFS_ENABLE_MEMORY "Build with memory backend" ON)
 option(NYFS_ENABLE_LOCAL "Build with local backend" ON)
 option(NYFS_ENABLE_GDRIVE "Build with Google Drive backend" OFF)
+option(NYFS_BUILD_KMOD "Build nyfs kernel module (out-of-tree)" OFF)
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
 
@@ -53,6 +54,7 @@ add_executable(nyfs ${NYFS_SOURCES})
 
 target_include_directories(nyfs PRIVATE
     ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/shared
 )
 
 target_compile_definitions(nyfs PRIVATE
@@ -98,6 +100,7 @@ if(NYFS_BUILD_TESTS)
 
     target_include_directories(nyfs_tests PRIVATE
         ${CMAKE_SOURCE_DIR}/include
+        ${CMAKE_SOURCE_DIR}/shared
     )
 
     target_compile_options(nyfs_tests PRIVATE
@@ -111,4 +114,26 @@ if(NYFS_BUILD_TESTS)
     include(CTest)
     include(Catch)
     catch_discover_tests(nyfs_tests)
+endif()
+
+# ── Kernel module (out-of-tree build) ────────────────────────────────────────
+if(NYFS_BUILD_KMOD)
+    set(KDIR "/lib/modules/${CMAKE_HOST_SYSTEM_VERSION}/build"
+        CACHE PATH "Kernel build directory")
+
+    add_custom_target(kmod ALL
+        COMMAND ${CMAKE_COMMAND} -E env
+            make -C ${KDIR} M=${CMAKE_SOURCE_DIR}/kmod modules
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/kmod
+        COMMENT "Building nyfs.ko kernel module"
+        VERBATIM
+    )
+
+    add_custom_target(kmod_clean
+        COMMAND ${CMAKE_COMMAND} -E env
+            make -C ${KDIR} M=${CMAKE_SOURCE_DIR}/kmod clean
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/kmod
+        COMMENT "Cleaning nyfs.ko build artifacts"
+        VERBATIM
+    )
 endif()

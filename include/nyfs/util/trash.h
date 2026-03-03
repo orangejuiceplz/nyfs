@@ -1,6 +1,7 @@
 #pragma once
 
 #include "nyfs/core/backend.h"
+#include "nyfs_constants.h"
 
 #include <string>
 
@@ -8,7 +9,7 @@ namespace nyfs {
 
 class Trash {
 public:
-    static constexpr const char* TRASH_DIR = ".Trash";
+    static constexpr const char* TRASH_DIR = NYFS_TRASH_DIR;
 
     static bool is_trash_path(const std::string& path);
     static std::string trash_entry_name(const std::string& original, const std::string& basename);
