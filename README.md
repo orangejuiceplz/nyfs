@@ -113,20 +113,6 @@ bash tests/test_mount.sh
 
 ## Architecture
 
-```
-┌────────────┐    ┌──────────────┐    ┌─────────────┐
-│   FUSE     │───>│ CachingLayer │───>│   Backend   │
-│  Callbacks │    │  (optional)  │    │  (abstract) │
-└────────────┘    └──────────────┘    └──────┬──────┘
-                                             │
-                          ┌──────────────────┼──────────────────┐
-                          │                  │                  │
-                   ┌──────┴──────┐   ┌──────┴──────┐   ┌──────┴──────┐
-                   │MemoryBackend│   │LocalBackend  │   │GDriveBackend│
-                   │  (RAM disk) │   │(POSIX calls) │   │   (stub)    │
-                   └─────────────┘   └─────────────┘   └─────────────┘
-```
-
 - **FsContext**: Owns the backend + handle table, stored in `fuse_context->private_data`
 - **HandleTable**: Thread-safe file handle tracking with monotonic IDs
 - **Trash**: Soft-delete to `.Trash/` with timestamped entries
