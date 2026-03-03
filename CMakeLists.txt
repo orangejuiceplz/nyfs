@@ -31,20 +31,22 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(spdlog tomlplusplus)
 
 set(NYFS_SOURCES
-    src/main.cpp
-    src/fuse_ops.cpp
-    src/fs_context.cpp
-    src/handle_table.cpp
-    src/trash.cpp
-    src/config.cpp
+    src/core/main.cpp
+    src/core/fuse_ops.cpp
+    src/core/fs_context.cpp
+    src/util/handle_table.cpp
+    src/util/trash.cpp
+    src/util/config.cpp
+    src/backend/cache.cpp
+    src/util/status_socket.cpp
 )
 
 if(NYFS_ENABLE_MEMORY)
-    list(APPEND NYFS_SOURCES src/memory_backend.cpp)
+    list(APPEND NYFS_SOURCES src/backend/memory_backend.cpp)
 endif()
 
 if(NYFS_ENABLE_LOCAL)
-    list(APPEND NYFS_SOURCES src/local_backend.cpp)
+    list(APPEND NYFS_SOURCES src/backend/local_backend.cpp)
 endif()
 
 add_executable(nyfs ${NYFS_SOURCES})
@@ -69,3 +71,44 @@ target_link_libraries(nyfs PRIVATE
     spdlog::spdlog
     tomlplusplus::tomlplusplus
 )
+
+option(NYFS_BUILD_TESTS "Build unit tests" ON)
+
+if(NYFS_BUILD_TESTS)
+    FetchContent_Declare(
+        Catch2
+        GIT_REPOSITORY https://github.com/catchorg/Catch2.git
+        GIT_TAG v3.5.2
+    )
+    FetchContent_MakeAvailable(Catch2)
+
+    add_executable(nyfs_tests
+        tests/test_inode.cpp
+        tests/test_memory_backend.cpp
+        tests/test_handle_table.cpp
+        tests/test_cache.cpp
+        tests/test_trash.cpp
+        tests/test_local_backend.cpp
+        src/backend/memory_backend.cpp
+        src/util/handle_table.cpp
+        src/backend/cache.cpp
+        src/util/trash.cpp
+        src/backend/local_backend.cpp
+    )
+
+    target_include_directories(nyfs_tests PRIVATE
+        ${CMAKE_SOURCE_DIR}/include
+    )
+
+    target_compile_options(nyfs_tests PRIVATE
+        -Wall -Wextra -Wpedantic
+    )
+
+    target_link_libraries(nyfs_tests PRIVATE
+        Catch2::Catch2WithMain
+    )
+
+    include(CTest)
+    include(Catch)
+    catch_discover_tests(nyfs_tests)
+endif()
