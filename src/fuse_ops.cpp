@@ -1,5 +1,6 @@
 #include "nyfs/fuse_ops.h"
 #include "nyfs/fs_context.h"
+#include "nyfs/local_backend.h"
 #include "nyfs/memory_backend.h"
 #include "nyfs/trash.h"
 
@@ -28,17 +29,18 @@ static std::string generate_status() {
     auto uptime = std::chrono::steady_clock::now() - ctx->start_time();
     auto secs = std::chrono::duration_cast<std::chrono::seconds>(uptime).count();
 
-    auto* mem = dynamic_cast<nyfs::MemoryBackend*>(ctx->backend());
-    size_t inode_count = mem ? mem->inode_count() : 0;
+    size_t inode_count = 0;
+    if (auto* mem = dynamic_cast<nyfs::MemoryBackend*>(ctx->backend()))
+        inode_count = mem->inode_count();
 
     return std::format(
-        "backend: memory\n"
+        "backend: {}\n"
         "uptime: {}s\n"
         "open_handles: {}\n"
         "inodes: {}\n"
         "read_only: {}\n"
         "trash: {}\n",
-        secs, ctx->handles().count(), inode_count,
+        ctx->backend_name(), secs, ctx->handles().count(), inode_count,
         ctx->read_only(), !ctx->no_trash());
 }
 
@@ -248,8 +250,15 @@ int nyfs_link(const char* oldpath, const char* newpath) {
     return ctx->backend()->link(oldpath, newpath);
 }
 
-int nyfs_fsync(const char*, int, struct fuse_file_info*) {
-    return 0;
+int nyfs_fsync(const char*, int datasync, struct fuse_file_info* fi) {
+    auto* ctx = nyfs::FsContext::get();
+    auto* local = dynamic_cast<nyfs::LocalBackend*>(ctx->backend());
+    if (!local) return 0;
+
+    auto* handle = ctx->handles().get(fi->fh);
+    if (!handle || handle->real_fd < 0) return 0;
+
+    return local->fsync(handle->real_fd, datasync);
 }
 
 int nyfs_flush(const char*, struct fuse_file_info*) {
@@ -257,6 +266,11 @@ int nyfs_flush(const char*, struct fuse_file_info*) {
 }
 
 int nyfs_statfs(const char*, struct statvfs* stbuf) {
+    auto* ctx = nyfs::FsContext::get();
+    auto* local = dynamic_cast<nyfs::LocalBackend*>(ctx->backend());
+    if (local)
+        return local->statfs(stbuf);
+
     memset(stbuf, 0, sizeof(struct statvfs));
 
     constexpr unsigned long BLOCK_SIZE = 4096;
