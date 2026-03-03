@@ -4,6 +4,7 @@
 #include <cerrno>
 #include <cstring>
 #include <mutex>
+#include <sys/xattr.h>
 
 namespace nyfs {
 
@@ -295,22 +296,64 @@ int MemoryBackend::link(const std::string& oldpath, const std::string& newpath) 
     return 0;
 }
 
-int MemoryBackend::setxattr(const std::string&, const std::string&,
-                            const char*, size_t, int) {
-    return -ENOSYS;
+int MemoryBackend::setxattr(const std::string& path, const std::string& name,
+                            const char* value, size_t size, int flags) {
+    std::unique_lock lock(mutex_);
+    auto node = find(path);
+    if (!node) return -ENOENT;
+
+    bool exists = node->xattrs.contains(name);
+    if ((flags & XATTR_CREATE) && exists) return -EEXIST;
+    if ((flags & XATTR_REPLACE) && !exists) return -ENODATA;
+
+    node->xattrs[name].assign(value, value + size);
+    return 0;
 }
 
-int MemoryBackend::getxattr(const std::string&, const std::string&,
-                            char*, size_t) {
-    return -ENOSYS;
+int MemoryBackend::getxattr(const std::string& path, const std::string& name,
+                            char* value, size_t size) {
+    std::shared_lock lock(mutex_);
+    auto node = find(path);
+    if (!node) return -ENOENT;
+
+    auto it = node->xattrs.find(name);
+    if (it == node->xattrs.end()) return -ENODATA;
+
+    if (size == 0) return static_cast<int>(it->second.size());
+    if (size < it->second.size()) return -ERANGE;
+
+    memcpy(value, it->second.data(), it->second.size());
+    return static_cast<int>(it->second.size());
 }
 
-int MemoryBackend::listxattr(const std::string&, char*, size_t) {
-    return -ENOSYS;
+int MemoryBackend::listxattr(const std::string& path, char* list, size_t size) {
+    std::shared_lock lock(mutex_);
+    auto node = find(path);
+    if (!node) return -ENOENT;
+
+    size_t total = 0;
+    for (auto& [name, _] : node->xattrs)
+        total += name.size() + 1;
+
+    if (size == 0) return static_cast<int>(total);
+    if (size < total) return -ERANGE;
+
+    char* p = list;
+    for (auto& [name, _] : node->xattrs) {
+        memcpy(p, name.c_str(), name.size() + 1);
+        p += name.size() + 1;
+    }
+    return static_cast<int>(total);
 }
 
-int MemoryBackend::removexattr(const std::string&, const std::string&) {
-    return -ENOSYS;
+int MemoryBackend::removexattr(const std::string& path, const std::string& name) {
+    std::unique_lock lock(mutex_);
+    auto node = find(path);
+    if (!node) return -ENOENT;
+
+    if (!node->xattrs.contains(name)) return -ENODATA;
+    node->xattrs.erase(name);
+    return 0;
 }
 
 size_t MemoryBackend::inode_count() const {
