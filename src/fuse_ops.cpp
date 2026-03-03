@@ -1,6 +1,7 @@
 #include "nyfs/fuse_ops.h"
 #include "nyfs/fs_context.h"
 #include "nyfs/memory_backend.h"
+#include "nyfs/trash.h"
 
 #include <spdlog/spdlog.h>
 
@@ -13,6 +14,14 @@
 #include <sys/statvfs.h>
 
 static constexpr std::string_view STATUS_PATH = "/.nyfs_status";
+
+static bool is_virtual(const char* path) {
+    return path == STATUS_PATH;
+}
+
+static bool is_protected(const char* path) {
+    return is_virtual(path);
+}
 
 static std::string generate_status() {
     auto* ctx = nyfs::FsContext::get();
@@ -27,14 +36,16 @@ static std::string generate_status() {
         "uptime: {}s\n"
         "open_handles: {}\n"
         "inodes: {}\n"
-        "read_only: {}\n",
-        secs, ctx->handles().count(), inode_count, ctx->read_only());
+        "read_only: {}\n"
+        "trash: {}\n",
+        secs, ctx->handles().count(), inode_count,
+        ctx->read_only(), !ctx->no_trash());
 }
 
 int nyfs_getattr(const char* path, struct stat* stbuf, struct fuse_file_info*) {
     memset(stbuf, 0, sizeof(struct stat));
 
-    if (path == STATUS_PATH) {
+    if (is_virtual(path)) {
         auto content = generate_status();
         stbuf->st_mode = S_IFREG | 0444;
         stbuf->st_nlink = 1;
@@ -76,7 +87,7 @@ int nyfs_readdir(const char* path, void* buf, fuse_fill_dir_t filler,
 }
 
 int nyfs_open(const char* path, struct fuse_file_info* fi) {
-    if (path == STATUS_PATH) {
+    if (is_virtual(path)) {
         fi->fh = 0;
         return 0;
     }
@@ -95,7 +106,7 @@ int nyfs_open(const char* path, struct fuse_file_info* fi) {
 
 int nyfs_read(const char* path, char* buf, size_t size, off_t offset,
               struct fuse_file_info* fi) {
-    if (path == STATUS_PATH) {
+    if (is_virtual(path)) {
         auto content = generate_status();
         auto len = static_cast<off_t>(content.size());
         if (offset >= len) return 0;
@@ -106,17 +117,142 @@ int nyfs_read(const char* path, char* buf, size_t size, off_t offset,
     }
 
     auto* ctx = nyfs::FsContext::get();
+    std::string resolved(path);
     auto* handle = ctx->handles().get(fi->fh);
-    auto& target = handle ? handle->path : *new std::string(path);
+    if (handle) resolved = handle->path;
 
-    int result = ctx->backend()->read(target, buf, size, offset);
-    if (!handle) delete &target;
-    return result;
+    return ctx->backend()->read(resolved, buf, size, offset);
+}
+
+int nyfs_write(const char* path, const char* buf, size_t size, off_t offset,
+               struct fuse_file_info* fi) {
+    if (is_protected(path)) return -EACCES;
+
+    auto* ctx = nyfs::FsContext::get();
+    if (ctx->read_only()) return -EROFS;
+
+    std::string resolved(path);
+    auto* handle = ctx->handles().get(fi->fh);
+    if (handle) resolved = handle->path;
+
+    return ctx->backend()->write(resolved, buf, size, offset);
 }
 
 int nyfs_release(const char*, struct fuse_file_info* fi) {
     if (fi->fh == 0) return 0;
     nyfs::FsContext::get()->handles().close(fi->fh);
+    return 0;
+}
+
+int nyfs_create(const char* path, mode_t mode, struct fuse_file_info* fi) {
+    if (is_protected(path)) return -EACCES;
+
+    auto* ctx = nyfs::FsContext::get();
+    if (ctx->read_only()) return -EROFS;
+
+    int rc = ctx->backend()->create(path, mode);
+    if (rc != 0) return rc;
+
+    fi->fh = ctx->handles().open(path, fi->flags);
+    return 0;
+}
+
+int nyfs_truncate(const char* path, off_t size, struct fuse_file_info*) {
+    if (is_protected(path)) return -EACCES;
+
+    auto* ctx = nyfs::FsContext::get();
+    if (ctx->read_only()) return -EROFS;
+
+    return ctx->backend()->truncate(path, size);
+}
+
+int nyfs_mkdir(const char* path, mode_t mode) {
+    if (is_protected(path)) return -EACCES;
+
+    auto* ctx = nyfs::FsContext::get();
+    if (ctx->read_only()) return -EROFS;
+
+    return ctx->backend()->mkdir(path, mode);
+}
+
+int nyfs_unlink(const char* path) {
+    if (is_protected(path)) return -EACCES;
+
+    auto* ctx = nyfs::FsContext::get();
+    if (ctx->read_only()) return -EROFS;
+
+    if (!ctx->no_trash() && !nyfs::Trash::is_trash_path(path))
+        return nyfs::Trash::move_to_trash(ctx->backend(), path);
+
+    if (nyfs::Trash::is_trash_path(path))
+        return nyfs::Trash::permanent_delete(ctx->backend(), path);
+
+    return ctx->backend()->unlink(path);
+}
+
+int nyfs_rmdir(const char* path) {
+    if (is_protected(path)) return -EACCES;
+
+    auto* ctx = nyfs::FsContext::get();
+    if (ctx->read_only()) return -EROFS;
+
+    return ctx->backend()->rmdir(path);
+}
+
+int nyfs_rename(const char* from, const char* to, unsigned int flags) {
+    if (is_protected(from) || is_protected(to)) return -EACCES;
+
+    auto* ctx = nyfs::FsContext::get();
+    if (ctx->read_only()) return -EROFS;
+
+    return ctx->backend()->rename(from, to, flags);
+}
+
+int nyfs_chmod(const char* path, mode_t mode, struct fuse_file_info*) {
+    if (is_protected(path)) return -EACCES;
+
+    auto* ctx = nyfs::FsContext::get();
+    if (ctx->read_only()) return -EROFS;
+
+    return ctx->backend()->chmod(path, mode);
+}
+
+int nyfs_utimens(const char* path, const struct timespec tv[2], struct fuse_file_info*) {
+    if (is_protected(path)) return -EACCES;
+
+    auto* ctx = nyfs::FsContext::get();
+    if (ctx->read_only()) return -EROFS;
+
+    return ctx->backend()->utimens(path, tv);
+}
+
+int nyfs_symlink(const char* target, const char* linkpath) {
+    if (is_protected(linkpath)) return -EACCES;
+
+    auto* ctx = nyfs::FsContext::get();
+    if (ctx->read_only()) return -EROFS;
+
+    return ctx->backend()->symlink(target, linkpath);
+}
+
+int nyfs_readlink(const char* path, char* buf, size_t size) {
+    return nyfs::FsContext::get()->backend()->readlink(path, buf, size);
+}
+
+int nyfs_link(const char* oldpath, const char* newpath) {
+    if (is_protected(newpath)) return -EACCES;
+
+    auto* ctx = nyfs::FsContext::get();
+    if (ctx->read_only()) return -EROFS;
+
+    return ctx->backend()->link(oldpath, newpath);
+}
+
+int nyfs_fsync(const char*, int, struct fuse_file_info*) {
+    return 0;
+}
+
+int nyfs_flush(const char*, struct fuse_file_info*) {
     return 0;
 }
 
@@ -138,8 +274,31 @@ int nyfs_statfs(const char*, struct statvfs* stbuf) {
     return 0;
 }
 
-int nyfs_readlink(const char* path, char* buf, size_t size) {
-    return nyfs::FsContext::get()->backend()->readlink(path, buf, size);
+int nyfs_setxattr(const char* path, const char* name, const char* value,
+                  size_t size, int flags) {
+    if (is_protected(path)) return -EACCES;
+
+    auto* ctx = nyfs::FsContext::get();
+    if (ctx->read_only()) return -EROFS;
+
+    return ctx->backend()->setxattr(path, name, value, size, flags);
+}
+
+int nyfs_getxattr(const char* path, const char* name, char* value, size_t size) {
+    return nyfs::FsContext::get()->backend()->getxattr(path, name, value, size);
+}
+
+int nyfs_listxattr(const char* path, char* list, size_t size) {
+    return nyfs::FsContext::get()->backend()->listxattr(path, list, size);
+}
+
+int nyfs_removexattr(const char* path, const char* name) {
+    if (is_protected(path)) return -EACCES;
+
+    auto* ctx = nyfs::FsContext::get();
+    if (ctx->read_only()) return -EROFS;
+
+    return ctx->backend()->removexattr(path, name);
 }
 
 static fuse_operations make_nyfs_oper() {
@@ -148,9 +307,26 @@ static fuse_operations make_nyfs_oper() {
     ops.readdir = nyfs_readdir;
     ops.open = nyfs_open;
     ops.read = nyfs_read;
+    ops.write = nyfs_write;
     ops.release = nyfs_release;
-    ops.statfs = nyfs_statfs;
+    ops.create = nyfs_create;
+    ops.truncate = nyfs_truncate;
+    ops.mkdir = nyfs_mkdir;
+    ops.unlink = nyfs_unlink;
+    ops.rmdir = nyfs_rmdir;
+    ops.rename = nyfs_rename;
+    ops.chmod = nyfs_chmod;
+    ops.utimens = nyfs_utimens;
+    ops.symlink = nyfs_symlink;
     ops.readlink = nyfs_readlink;
+    ops.link = nyfs_link;
+    ops.fsync = nyfs_fsync;
+    ops.flush = nyfs_flush;
+    ops.statfs = nyfs_statfs;
+    ops.setxattr = nyfs_setxattr;
+    ops.getxattr = nyfs_getxattr;
+    ops.listxattr = nyfs_listxattr;
+    ops.removexattr = nyfs_removexattr;
     return ops;
 }
 
