@@ -3,6 +3,7 @@
 #include <ctime>
 #include <string>
 #include <sys/stat.h>
+#include <unordered_map>
 #include <vector>
 
 namespace nyfs {
@@ -17,6 +18,7 @@ struct Inode {
     nlink_t nlink = 1;
     std::vector<char> data;
     std::vector<std::string> children;
+    std::unordered_map<std::string, std::vector<char>> xattrs;
 
     struct timespec atime{};
     struct timespec mtime{};
