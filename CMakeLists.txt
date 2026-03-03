@@ -25,6 +25,7 @@ add_executable(nyfs
     src/fs_context.cpp
     src/memory_backend.cpp
     src/handle_table.cpp
+    src/trash.cpp
 )
 
 target_include_directories(nyfs PRIVATE
