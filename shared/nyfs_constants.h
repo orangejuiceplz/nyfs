@@ -1,9 +1,4 @@
 /* SPDX-License-Identifier: GPL-2.0 OR MIT */
-/*
- * nyfs_constants.h — shared constants between FUSE userspace and kernel module
- *
- * This header must compile as both C (kernel) and C++ (userspace).
- */
 #ifndef NYFS_CONSTANTS_H
 #define NYFS_CONSTANTS_H
 
@@ -17,7 +12,9 @@
 #define NYFS_STATUS_FILE    ".nyfs_status"
 #define NYFS_STATUS_FILE_LEN 12
 
-/* Default mount option values */
 #define NYFS_DEFAULT_BLOCK_SIZE 4096
+
+#define NYFS_MODULE_NAME    "nyfs"
+#define NYFS_MODULE_DESC    "NyFS stackable passthrough filesystem"
 
 #endif /* NYFS_CONSTANTS_H */
